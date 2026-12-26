@@ -12,6 +12,7 @@ import {
 } from '@tanstack/charts'
 import type {
   ChartDefinition,
+  ChartRenderer,
   ChartInteractionController,
 } from '@tanstack/charts'
 import { renderChartSvgWithResources } from '@tanstack/charts/svg/resources'
@@ -500,6 +501,81 @@ describe('React adapter', () => {
     expect(target.querySelector('svg')).toBe(svg)
     expect(target.querySelector('.ts-chart__marks path')).toBe(path)
     expect(recoverable).not.toHaveBeenCalled()
+    await act(async () => root.unmount())
+  })
+
+  it('adopts the hydrated SVG again when Activity restores a motion chart', async () => {
+    const target = document.createElement('div')
+    const renderer = motion()
+    const chart = (mode: 'visible' | 'hidden') => (
+      <React.Activity mode={mode}>
+        <TooltipRendererChart
+          definition={definition}
+          renderer={renderer}
+          width={480}
+          height={260}
+          ariaLabel="Revenue"
+        />
+      </React.Activity>
+    )
+    target.innerHTML = renderToString(chart('visible'))
+    const svg = target.querySelector('svg.ts-chart')
+    expect(svg).not.toBeNull()
+    let root!: ReturnType<typeof hydrateRoot>
+    await act(async () => {
+      root = hydrateRoot(target, chart('visible'))
+    })
+    await act(async () => root.render(chart('hidden')))
+    await act(async () => root.render(chart('visible')))
+    expect(target.querySelector('svg.ts-chart')).toBe(svg)
+    expect(svg?.hasAttribute('data-ts-motion-state')).toBe(false)
+    await act(async () => root.unmount())
+  })
+
+  it('leaves a clean surface when the renderer changes while Activity is hidden', async () => {
+    const target = document.createElement('div')
+    const animated = motion()
+    const custom: ChartRenderer<(typeof data)[number], number, number> = {
+      id: 'summary',
+      prerender: () => '',
+      mount(container) {
+        const element = document.createElement('div')
+        element.setAttribute('role', 'img')
+        container.append(element)
+        return {
+          renderer: custom,
+          element,
+          render(scene) {
+            element.textContent = `${scene.points.length} points`
+          },
+          paintFocus() {},
+          destroy: () => element.remove(),
+        }
+      },
+    }
+    const chart = (mode: 'visible' | 'hidden', summary = false) => (
+      <React.Activity mode={mode}>
+        <TooltipRendererChart
+          definition={definition}
+          renderer={summary ? custom : animated}
+          width={480}
+          height={260}
+          ariaLabel="Revenue"
+        />
+      </React.Activity>
+    )
+    target.innerHTML = renderToString(chart('visible'))
+    let root!: ReturnType<typeof hydrateRoot>
+    await act(async () => {
+      root = hydrateRoot(target, chart('visible'))
+    })
+    await act(async () => root.render(chart('hidden')))
+    await act(async () => root.render(chart('hidden', true)))
+    await act(async () => root.render(chart('visible', true)))
+    expect(target.querySelector('div[role="img"]')?.textContent).toBe(
+      '2 points',
+    )
+    expect(target.querySelector('svg.ts-chart')).toBeNull()
     await act(async () => root.unmount())
   })
 

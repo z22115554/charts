@@ -3,9 +3,7 @@
 import * as React from 'react'
 import { createChartRendererAdapter } from '@tanstack/charts/adapter/renderer'
 import type {
-  ChartAdapter,
   ChartRenderer,
-  ChartRendererHostCommonOptions,
   ChartRendererHostOptions,
   ChartRendererRenderContext,
   ChartPoint,
@@ -100,28 +98,11 @@ export function RendererChartImplementation<
   TXValue extends ChartValue = ChartValue,
   TYValue extends ChartValue = ChartValue,
 >(props: RendererChartImplementationProps<TDatum, TXValue, TYValue>) {
-  const {
-    ariaLabel,
-    ariaDescription,
-    height,
-    aspectRatio,
-    width,
-    initialWidth = 640,
-    className,
-    style,
-    tabIndex,
-    idPrefix: idPrefixOption,
-    renderer,
-    measureText,
-    onFocusChange,
-    onFocusGroupChange,
-    onSelect,
-    onRender,
-    onTooltipBodyChange,
-  } = props
+  const { className, style, initialWidth = 640, ...options } = props
+  const { height, width, aspectRatio, renderer } = options
   const generatedId = React.useId()
   const idPrefix =
-    idPrefixOption ??
+    options.idPrefix ??
     `ts-chart-${generatedId.replaceAll(/[^a-zA-Z0-9_-]/g, '')}`
   const resolvedAspectRatio =
     typeof aspectRatio === 'number' &&
@@ -132,39 +113,12 @@ export function RendererChartImplementation<
   const cssAspectRatio =
     resolvedAspectRatio === undefined ? undefined : String(resolvedAspectRatio)
   const containerRef = React.useRef<HTMLDivElement>(null)
-  const adapterRef = React.useRef<ChartAdapter<
-    ChartRendererHostOptions<TDatum, TXValue, TYValue>,
-    TDatum,
-    TXValue,
-    TYValue
-  > | null>(null)
-  const commonHostOptions: ChartRendererHostCommonOptions<
-    TDatum,
-    TXValue,
-    TYValue
-  > = {
-    renderer,
-    ariaLabel,
-    ariaDescription,
-    height,
-    aspectRatio: resolvedAspectRatio,
-    width,
-    initialWidth,
-    tabIndex,
-    idPrefix,
-    measureText,
-    onFocusChange,
-    onFocusGroupChange,
-    onSelect,
-    onRender,
-    onTooltipBodyChange,
-  }
   const hostOptions: ChartRendererHostOptions<TDatum, TXValue, TYValue> = {
-    ...commonHostOptions,
-    definition: props.definition,
+    initialWidth,
+    ...options,
+    idPrefix,
+    aspectRatio: resolvedAspectRatio,
   }
-  adapterRef.current ??= createChartRendererAdapter(hostOptions)
-  const adapter = adapterRef.current
   // Server rendering and hydration need matching initial markup. A client-only
   // mount can render once in the layout effect, with the real DOM text metrics.
   const needsInitialMarkup = React.useSyncExternalStore(
@@ -172,27 +126,32 @@ export function RendererChartImplementation<
     clientSnapshot,
     serverSnapshot,
   )
-  const initialMarkupRef = React.useRef<string | null>(null)
-  initialMarkupRef.current ??= needsInitialMarkup ? adapter.prerender() : ''
+  const [[adapter, markup]] = React.useState(() => {
+    const adapter = createChartRendererAdapter(hostOptions)
+    return [adapter, needsInitialMarkup ? adapter.prerender() : ''] as const
+  })
 
-  const mountedRef = React.useRef(false)
+  const hydratedSvg = React.useRef<Element | null>(null)
+  const previousRenderer = React.useRef(renderer)
+  useIsomorphicLayoutEffect(() => {
+    if (renderer !== previousRenderer.current) hydratedSvg.current = null
+    previousRenderer.current = renderer
+    adapter.update(hostOptions)
+  })
   useIsomorphicLayoutEffect(() => {
     const container = containerRef.current
     if (!container) return
-    adapter.update(hostOptions)
-    if (!mountedRef.current) {
-      adapter.mount(container)
-      mountedRef.current = true
-    }
-  }, [adapter, hostOptions])
-
-  useIsomorphicLayoutEffect(
-    () => () => {
+    // Reuse only the SVG present before the first mount. Activity can replay
+    // layout effects on this surface after the host has cleared its children.
+    if (hydratedSvg.current) container.append(hydratedSvg.current)
+    else hydratedSvg.current = container.querySelector(':scope > svg.ts-chart')
+    adapter.mount(container)
+    return () => {
+      if (hydratedSvg.current?.parentNode !== container)
+        hydratedSvg.current = null
       adapter.destroy()
-      mountedRef.current = false
-    },
-    [adapter],
-  )
+    }
+  }, [adapter])
 
   return (
     <div
@@ -205,7 +164,7 @@ export function RendererChartImplementation<
         ...style,
       }}
     >
-      <ChartSurface ref={containerRef} markup={initialMarkupRef.current} />
+      <ChartSurface ref={containerRef} markup={markup} />
     </div>
   )
 }
